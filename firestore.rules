@@ -1,0 +1,464 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNonNegNum(val, maxVal) {
+      return (val is int || val is float) && val >= 0 && val <= maxVal;
+    }
+
+    function propExists(userId, propId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/properties/$(propId));
+    }
+
+    function roomExists(userId, roomId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/rooms/$(roomId));
+    }
+
+    function guestExists(userId, guestId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/guests/$(guestId));
+    }
+
+    // Entity validation blueprints
+    function isValidProfile(data) {
+      return data.ownerId == request.auth.uid &&
+        isValidId(data.ownerId) &&
+        isStr(data.orgName, 1, 120) &&
+        isStr(data.displayName, 0, 120) &&
+        isStr(data.email, 0, 160) &&
+        data.planKey in ['starter', 'professional', 'enterprise', 'scale', 'sovereign'] &&
+        data.defaultCurrency in ['USD', 'EUR', 'GBP', 'INR', 'AUD', 'CAD', 'JPY', 'SGD'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProperty(data) {
+      return data.ownerId == request.auth.uid &&
+        isValidId(data.ownerId) &&
+        isStr(data.name, 1, 120) &&
+        data.propertyType in ['hotel', 'hostel', 'villa', 'guesthouse', 'resort', 'apart_hotel'] &&
+        isStr(data.city, 0, 80) &&
+        isStr(data.country, 0, 80) &&
+        data.currency in ['USD', 'EUR', 'GBP', 'INR', 'AUD', 'CAD', 'JPY', 'SGD'] &&
+        isStr(data.address, 0, 200) &&
+        isStr(data.phone, 0, 40) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRoom(data) {
+      return data.ownerId == request.auth.uid &&
+        isValidId(data.ownerId) &&
+        isValidId(data.propertyId) &&
+        isStr(data.roomNumber, 1, 32) &&
+        isStr(data.name, 0, 100) &&
+        data.roomType in ['single', 'double', 'suite', 'deluxe', 'dorm', 'villa'] &&
+        isNonNegNum(data.capacity, 50) &&
+        isNonNegNum(data.nightlyRate, 1000000) &&
+        isStr(data.floor, 0, 20) &&
+        data.status in ['available', 'occupied', 'cleaning', 'maintenance'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBed(data) {
+      return data.ownerId == request.auth.uid &&
+        isValidId(data.ownerId) &&
+        isValidId(data.propertyId) &&
+        isValidId(data.roomId) &&
+        isStr(data.label, 1, 40) &&
+        data.bedType in ['bunk_lower', 'bunk_upper', 'single', 'queen', 'king', 'pod'] &&
+        isNonNegNum(data.nightlyRate, 1000000) &&
+        data.status in ['available', 'occupied', 'cleaning', 'maintenance'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGuest(data) {
+      return data.ownerId == request.auth.uid &&
+        isValidId(data.ownerId) &&
+        isStr(data.firstName, 1, 80) &&
+        isStr(data.lastName, 0, 80) &&
+        isStr(data.email, 0, 160) &&
+        isStr(data.phone, 0, 40) &&
+        isStr(data.nationality, 0, 80) &&
+        isStr(data.idType, 0, 60) &&
+        isStr(data.idNumber, 0, 80) &&
+        isStr(data.preferences, 0, 300) &&
+        isStr(data.notes, 0, 600) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBooking(data) {
+      return data.ownerId == request.auth.uid &&
+        isValidId(data.ownerId) &&
+        isStr(data.reference, 4, 24) &&
+        data.reference.matches('^SP-[A-Z0-9]+$') &&
+        isValidId(data.propertyId) &&
+        isValidId(data.roomId) &&
+        isStr(data.bedId, 0, 128) &&
+        isValidId(data.guestId) &&
+        isStr(data.guestName, 1, 160) &&
+        isStr(data.propertyName, 0, 120) &&
+        isStr(data.roomLabel, 0, 80) &&
+        isStr(data.bedLabel, 0, 40) &&
+        isStr(data.checkInDate, 0, 20) &&
+        isStr(data.checkOutDate, 0, 20) &&
+        isNonNegNum(data.nights, 365) &&
+        isNonNegNum(data.nightlyRate, 1000000) &&
+        isNonNegNum(data.totalPrice, 10000000) &&
+        isNonNegNum(data.paidAmount, 10000000) &&
+        data.source in ['direct', 'website', 'walk_in', 'booking_com', 'airbnb', 'hostelworld', 'expedia'] &&
+        data.status in ['pending', 'confirmed', 'checked_in', 'checked_out', 'cancelled', 'no_show'] &&
+        isStr(data.notes, 0, 500) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStaff(data) {
+      return data.ownerId == request.auth.uid &&
+        isValidId(data.ownerId) &&
+        isValidId(data.propertyId) &&
+        isStr(data.fullName, 1, 120) &&
+        data.role in ['manager', 'front_desk', 'housekeeping', 'maintenance', 'concierge', 'finance'] &&
+        isStr(data.email, 0, 160) &&
+        isStr(data.phone, 0, 40) &&
+        data.shift in ['morning', 'afternoon', 'night', 'flexible'] &&
+        data.status in ['active', 'on_leave', 'inactive'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExpense(data) {
+      return data.ownerId == request.auth.uid &&
+        isValidId(data.ownerId) &&
+        isValidId(data.propertyId) &&
+        isStr(data.title, 1, 140) &&
+        data.categoryName in ['Payroll', 'Utilities', 'Housekeeping', 'Maintenance', 'Marketing', 'OTA Commission', 'Supplies', 'Operations'] &&
+        isNonNegNum(data.amount, 10000000) &&
+        isStr(data.incurredAt, 0, 20) &&
+        isStr(data.notes, 0, 400) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTask(data) {
+      return data.ownerId == request.auth.uid &&
+        isValidId(data.ownerId) &&
+        isValidId(data.propertyId) &&
+        isStr(data.title, 1, 160) &&
+        isStr(data.roomLabel, 0, 60) &&
+        isStr(data.assigneeName, 0, 100) &&
+        data.priority in ['low', 'medium', 'high', 'urgent'] &&
+        data.status in ['pending', 'in_progress', 'completed'] &&
+        isStr(data.dueDate, 0, 20) &&
+        isStr(data.notes, 0, 400) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMaintenance(data) {
+      return data.ownerId == request.auth.uid &&
+        isValidId(data.ownerId) &&
+        isValidId(data.propertyId) &&
+        isStr(data.title, 1, 160) &&
+        isStr(data.roomLabel, 0, 60) &&
+        isStr(data.assigneeName, 0, 100) &&
+        data.priority in ['low', 'medium', 'high', 'critical'] &&
+        data.status in ['open', 'in_progress', 'resolved'] &&
+        isStr(data.notes, 0, 500) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // /users/{userId} — private workspace profile
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId) && existing().ownerId == request.auth.uid;
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidProfile(incoming()) &&
+        incoming().keys().hasAll(['ownerId', 'orgName', 'displayName', 'email', 'planKey', 'defaultCurrency', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['ownerId', 'orgName', 'displayName', 'email', 'planKey', 'defaultCurrency', 'createdAt', 'updatedAt']) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidProfile(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['orgName', 'displayName', 'defaultCurrency', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['planKey', 'updatedAt'])
+        );
+      allow delete: if false;
+
+      // Properties
+      match /properties/{propertyId} {
+        allow get: if isOwner(userId) && isValidId(propertyId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(propertyId) &&
+          isValidProperty(incoming()) &&
+          incoming().keys().hasAll(['ownerId', 'name', 'propertyType', 'city', 'country', 'currency', 'address', 'phone', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'name', 'propertyType', 'city', 'country', 'currency', 'address', 'phone', 'createdAt', 'updatedAt']) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isOwner(userId) &&
+          isValidId(propertyId) &&
+          isValidProperty(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'propertyType', 'city', 'country', 'currency', 'address', 'phone', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(propertyId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Rooms
+      match /rooms/{roomId} {
+        allow get: if isOwner(userId) && isValidId(roomId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(roomId) &&
+          isValidRoom(incoming()) &&
+          incoming().keys().hasAll(['ownerId', 'propertyId', 'roomNumber', 'name', 'roomType', 'capacity', 'nightlyRate', 'floor', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'propertyId', 'roomNumber', 'name', 'roomType', 'capacity', 'nightlyRate', 'floor', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          propExists(userId, incoming().propertyId);
+        allow update: if isOwner(userId) &&
+          isValidId(roomId) &&
+          isValidRoom(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().propertyId == existing().propertyId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['roomNumber', 'name', 'roomType', 'capacity', 'nightlyRate', 'floor', 'status', 'updatedAt'])
+          );
+        allow delete: if isOwner(userId) && isValidId(roomId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Beds
+      match /beds/{bedId} {
+        allow get: if isOwner(userId) && isValidId(bedId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(bedId) &&
+          isValidBed(incoming()) &&
+          incoming().keys().hasAll(['ownerId', 'propertyId', 'roomId', 'label', 'bedType', 'nightlyRate', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'propertyId', 'roomId', 'label', 'bedType', 'nightlyRate', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          propExists(userId, incoming().propertyId) &&
+          roomExists(userId, incoming().roomId);
+        allow update: if isOwner(userId) &&
+          isValidId(bedId) &&
+          isValidBed(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().propertyId == existing().propertyId &&
+          incoming().roomId == existing().roomId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['label', 'bedType', 'nightlyRate', 'status', 'updatedAt'])
+          );
+        allow delete: if isOwner(userId) && isValidId(bedId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Guests (strict PII isolation)
+      match /guests/{guestId} {
+        allow get: if isOwner(userId) && isValidId(guestId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(guestId) &&
+          isValidGuest(incoming()) &&
+          incoming().keys().hasAll(['ownerId', 'firstName', 'lastName', 'email', 'phone', 'nationality', 'idType', 'idNumber', 'preferences', 'notes', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'firstName', 'lastName', 'email', 'phone', 'nationality', 'idType', 'idNumber', 'preferences', 'notes', 'createdAt', 'updatedAt']) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isOwner(userId) &&
+          isValidId(guestId) &&
+          isValidGuest(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['idType', 'idNumber', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'email', 'phone', 'nationality', 'idType', 'idNumber', 'preferences', 'notes', 'updatedAt'])
+          );
+        allow delete: if isOwner(userId) && isValidId(guestId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Bookings (terminal states locked)
+      match /bookings/{bookingId} {
+        allow get: if isOwner(userId) && isValidId(bookingId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(bookingId) &&
+          isValidBooking(incoming()) &&
+          incoming().keys().hasAll(['ownerId', 'reference', 'propertyId', 'roomId', 'bedId', 'guestId', 'guestName', 'propertyName', 'roomLabel', 'bedLabel', 'checkInDate', 'checkOutDate', 'nights', 'nightlyRate', 'totalPrice', 'paidAmount', 'source', 'status', 'notes', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'reference', 'propertyId', 'roomId', 'bedId', 'guestId', 'guestName', 'propertyName', 'roomLabel', 'bedLabel', 'checkInDate', 'checkOutDate', 'nights', 'nightlyRate', 'totalPrice', 'paidAmount', 'source', 'status', 'notes', 'createdAt', 'updatedAt']) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          propExists(userId, incoming().propertyId) &&
+          roomExists(userId, incoming().roomId) &&
+          guestExists(userId, incoming().guestId);
+        allow update: if isOwner(userId) &&
+          isValidId(bookingId) &&
+          isValidBooking(incoming()) &&
+          !(existing().status in ['checked_out', 'cancelled', 'no_show']) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().propertyId == existing().propertyId &&
+          incoming().roomId == existing().roomId &&
+          incoming().guestId == existing().guestId &&
+          incoming().reference == existing().reference &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['checkInDate', 'checkOutDate', 'nights', 'nightlyRate', 'totalPrice', 'paidAmount', 'source', 'status', 'notes', 'updatedAt'])
+          );
+        allow delete: if isOwner(userId) && isValidId(bookingId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Staff
+      match /staff/{staffId} {
+        allow get: if isOwner(userId) && isValidId(staffId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(staffId) &&
+          isValidStaff(incoming()) &&
+          incoming().keys().hasAll(['ownerId', 'propertyId', 'fullName', 'role', 'email', 'phone', 'shift', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'propertyId', 'fullName', 'role', 'email', 'phone', 'shift', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          propExists(userId, incoming().propertyId);
+        allow update: if isOwner(userId) &&
+          isValidId(staffId) &&
+          isValidStaff(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().propertyId == existing().propertyId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'role', 'email', 'phone', 'shift', 'status', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(staffId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Expenses
+      match /expenses/{expenseId} {
+        allow get: if isOwner(userId) && isValidId(expenseId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(expenseId) &&
+          isValidExpense(incoming()) &&
+          incoming().keys().hasAll(['ownerId', 'propertyId', 'title', 'categoryName', 'amount', 'incurredAt', 'notes', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'propertyId', 'title', 'categoryName', 'amount', 'incurredAt', 'notes', 'createdAt', 'updatedAt']) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          propExists(userId, incoming().propertyId);
+        allow update: if isOwner(userId) &&
+          isValidId(expenseId) &&
+          isValidExpense(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().propertyId == existing().propertyId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'categoryName', 'amount', 'incurredAt', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(expenseId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Tasks (terminal state locked)
+      match /tasks/{taskId} {
+        allow get: if isOwner(userId) && isValidId(taskId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(taskId) &&
+          isValidTask(incoming()) &&
+          incoming().keys().hasAll(['ownerId', 'propertyId', 'title', 'roomLabel', 'assigneeName', 'priority', 'status', 'dueDate', 'notes', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'propertyId', 'title', 'roomLabel', 'assigneeName', 'priority', 'status', 'dueDate', 'notes', 'createdAt', 'updatedAt']) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          propExists(userId, incoming().propertyId);
+        allow update: if isOwner(userId) &&
+          isValidId(taskId) &&
+          isValidTask(incoming()) &&
+          existing().status != 'completed' &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().propertyId == existing().propertyId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'roomLabel', 'assigneeName', 'priority', 'status', 'dueDate', 'notes', 'updatedAt'])
+          );
+        allow delete: if isOwner(userId) && isValidId(taskId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Maintenance (terminal state locked)
+      match /maintenance/{maintenanceId} {
+        allow get: if isOwner(userId) && isValidId(maintenanceId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(maintenanceId) &&
+          isValidMaintenance(incoming()) &&
+          incoming().keys().hasAll(['ownerId', 'propertyId', 'title', 'roomLabel', 'assigneeName', 'priority', 'status', 'notes', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'propertyId', 'title', 'roomLabel', 'assigneeName', 'priority', 'status', 'notes', 'createdAt', 'updatedAt']) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          propExists(userId, incoming().propertyId);
+        allow update: if isOwner(userId) &&
+          isValidId(maintenanceId) &&
+          isValidMaintenance(incoming()) &&
+          existing().status != 'resolved' &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().propertyId == existing().propertyId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'roomLabel', 'assigneeName', 'priority', 'status', 'notes', 'updatedAt'])
+          );
+        allow delete: if isOwner(userId) && isValidId(maintenanceId) && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}
